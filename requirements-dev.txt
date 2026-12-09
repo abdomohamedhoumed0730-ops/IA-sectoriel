@@ -1,0 +1,11 @@
+# Environnement complet : notebooks, modélisation (XGBoost, scikit-learn) et tableau de bord.
+pandas>=2.0
+numpy>=1.26
+matplotlib>=3.8
+seaborn>=0.13
+scikit-learn>=1.4
+statsmodels>=0.14
+xgboost>=2.0
+streamlit>=1.40
+plotly>=5.20
+jupyter

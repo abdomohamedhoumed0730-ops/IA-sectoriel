@@ -1,0 +1,8 @@
+# Dépendances du tableau de bord (utilisées par Streamlit Community Cloud).
+# Pour les notebooks et src/run_modelisation.py : pip install -r requirements-dev.txt
+streamlit>=1.40
+pandas>=2.0
+numpy>=1.26
+plotly>=5.20
+statsmodels>=0.14
+matplotlib>=3.8

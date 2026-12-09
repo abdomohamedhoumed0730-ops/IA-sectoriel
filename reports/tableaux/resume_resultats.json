@@ -1,0 +1,85 @@
+{
+  "periode": [
+    "2019-01-01",
+    "2026-12-04"
+  ],
+  "nombre_de_jours": 2895,
+  "decoupage": {
+    "entrainement": 2026,
+    "validation": 434,
+    "test": 435
+  },
+  "comparaison_validation": {
+    "Naïf (J-1)": {
+      "MAE": 3.5991,
+      "RMSE": 4.6594,
+      "MAPE (%)": 40.9281,
+      "WAPE (%)": 33.7365,
+      "MASE": 0.9796
+    },
+    "Moyenne mobile 7 j": {
+      "MAE": 2.5658,
+      "RMSE": 3.3124,
+      "MAPE (%)": 30.6693,
+      "WAPE (%)": 24.0512,
+      "MASE": 0.6984
+    },
+    "Régression linéaire": {
+      "MAE": 2.4129,
+      "RMSE": 3.0561,
+      "MAPE (%)": 28.5767,
+      "WAPE (%)": 22.6178,
+      "MASE": 0.6567
+    },
+    "SARIMA": {
+      "MAE": 2.4009,
+      "RMSE": 3.0883,
+      "MAPE (%)": 28.8478,
+      "WAPE (%)": 22.5048,
+      "MASE": 0.6535
+    },
+    "Random Forest": {
+      "MAE": 2.4108,
+      "RMSE": 3.0802,
+      "MAPE (%)": 28.2173,
+      "WAPE (%)": 22.5981,
+      "MASE": 0.6562
+    },
+    "XGBoost": {
+      "MAE": 2.4491,
+      "RMSE": 3.0832,
+      "MAPE (%)": 28.2377,
+      "WAPE (%)": 22.9573,
+      "MASE": 0.6666
+    }
+  },
+  "modele_retenu": "SARIMA",
+  "test_final": {
+    "SARIMA": {
+      "MAE": 2.3682,
+      "RMSE": 3.0253,
+      "MAPE (%)": 29.6899,
+      "WAPE (%)": 23.9461,
+      "MASE": 0.6469
+    }
+  },
+  "previsions_moyennes": {
+    "7 jours": 9.884,
+    "14 jours": 9.881,
+    "30 jours": 9.833
+  },
+  "coefficients_lineaire": {
+    "jour_semaine": -0.289,
+    "jour_mois": 0.004,
+    "mois": 0.024,
+    "trimestre": -0.085,
+    "lag_1": -0.058,
+    "lag_7": 0.104,
+    "lag_14": 0.015,
+    "lag_28": 0.003,
+    "moy_mobile_7": -0.32,
+    "ecart_mobile_7": -0.028,
+    "moy_mobile_28": 0.732,
+    "ecart_mobile_28": -0.153
+  }
+}

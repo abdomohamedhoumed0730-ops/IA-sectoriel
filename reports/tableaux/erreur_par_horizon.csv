@@ -1,0 +1,4 @@
+horizon (jours),SARIMA,Moyenne mobile 7 j (plate),Naïf (plat)
+7,1.934,2.02,3.143
+14,2.488,2.622,3.643
+30,2.176,2.395,3.367

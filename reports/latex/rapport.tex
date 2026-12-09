@@ -1,0 +1,624 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[top=2.2cm,bottom=2.2cm,left=2.3cm,right=2.3cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage[colorlinks=true,linkcolor=bleu,urlcolor=bleu]{hyperref}
+\usepackage{amsmath}
+
+\definecolor{bleu}{RGB}{31,58,104}
+\definecolor{gris}{RGB}{70,70,70}
+
+\titleformat{\section}{\Large\bfseries\color{bleu}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries\color{bleu}}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+\titlespacing*{\subsection}{0pt}{12pt}{6pt}
+
+\captionsetup{font={small,color=gris},labelfont={bf,color=bleu}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\begin{document}
+
+% Intitulés automatiques en français (babel français non installé ici).
+% Doivent suivre \begin{document}, car babel réinitialise ces mots.
+\renewcommand{\contentsname}{Table des matières}
+\renewcommand{\tablename}{Tableau}
+\renewcommand{\figurename}{Figure}
+\renewcommand{\refname}{Références}
+\renewcommand{\abstractname}{Résumé}
+
+\input{page_de_garde}
+\clearpage
+
+\section*{Résumé}
+\addcontentsline{toc}{section}{Résumé}
+Ce travail prévoit le nombre quotidien d'escales de navires au port de Los Angeles - Long Beach, à partir des statistiques agrégées publiées par l'IMF PortWatch. La série couvre 2\,895 jours, du 1\textsuperscript{er} janvier 2019 au 4 décembre 2026. Elle ne contient ni valeur manquante, ni doublon, ni jour absent. Le nombre d'escales par jour va de 1 à 25, avec une moyenne de 10,35.
+
+La saisonnalité hebdomadaire est le principal motif régulier : les week-ends sont plus calmes. La dépendance d'un jour à la veille est faible.
+
+Six modèles ont été comparés sur la même période de validation : deux références simples (le naïf de la veille et la moyenne mobile sur 7 jours), une régression linéaire, puis trois modèles adaptés aux séries temporelles (SARIMA, Random Forest et XGBoost). Tous les modèles appris battent nettement le naïf. La régression linéaire, SARIMA et Random Forest atteignent pratiquement la même erreur, à quelques centièmes d'escale près. SARIMA, retenu selon le critère annoncé (plus faible erreur absolue moyenne sur la validation), obtient 2,37 escales d'erreur moyenne sur le jeu de test, proche de sa valeur de validation (2,40). Au-delà de quelques jours, les prévisions reviennent vers la moyenne de la série. Le périmètre regroupe deux ports, ce qui constitue la principale limite de l'étude.
+
+\tableofcontents
+
+%% ------------------------------------------------------------------
+\section{Introduction générale}
+Prévoir le nombre de navires qui arriveront dans un port permet d'anticiper l'occupation des postes d'accostage, la charge du personnel, la gestion des équipements et la planification des opérations logistiques. Une prévision à un jour sert à l'organisation immédiate ; une prévision à une semaine ou à un mois sert à la planification.
+
+Ce rapport répond à une question simple : à partir des escales passées, peut-on estimer le nombre d'escales du lendemain, de la semaine suivante et du mois suivant, et ces estimations sont-elles meilleures qu'une règle simple ? Le travail suit les étapes du sujet : inspection, nettoyage, analyses univariée, bivariée et temporelle, construction des variables explicatives, modélisation, comparaison, test final et prévisions.
+
+Le projet respecte trois règles. Les données sont uniquement les statistiques agrégées de PortWatch. Aucune trajectoire individuelle de navire, aucun identifiant MMSI, aucune coordonnée GPS et aucune donnée NOAA n'est utilisée. Enfin, aucun chiffre n'est saisi à la main : tous les résultats proviennent du notebook du projet, exécuté intégralement.
+
+%% ------------------------------------------------------------------
+\section{Contexte et problématique}
+La question centrale est la suivante : le nombre d'escales d'un jour donné peut-il être estimé à partir de l'historique, et avec quelle précision ? La réponse dépend de deux propriétés de la série : sa régularité (tendance, saisonnalité) et sa mémoire (dépendance entre jours successifs). L'analyse temporelle de la section 8 mesure ces propriétés avant tout choix de modèle.
+
+Un point de méthode est essentiel. Une prévision n'a de valeur que si elle est testée sur des données qui n'ont pas servi à la construire. Le rapport applique donc une séparation chronologique stricte : les dates ne sont jamais mélangées, le jeu de test n'est consulté qu'une seule fois, et les réglages sont faits uniquement sur la validation.
+
+%% ------------------------------------------------------------------
+\section{Présentation de l'IMF PortWatch}
+PortWatch est un jeu de statistiques portuaires publié par le Fonds monétaire international. Il fournit, pour chaque port et chaque jour, un nombre d'escales et des volumes d'import et d'export, ventilés par type de navire. Les données sont distribuées sous la forme d'un service de données géographiques, que nous avons interrogé pour télécharger l'entité « Los Angeles-Long Beach ».
+
+La méthode exacte de construction de ces statistiques n'a pas pu être vérifiée dans la documentation officielle pendant ce travail. Il faut donc la confirmer avant la soutenance : le rapport ne peut pas le faire par lui-même.
+
+%% ------------------------------------------------------------------
+\section{Description du jeu de données}
+\subsection{Périmètre}
+Le fichier téléchargé contient 2\,895 lignes et 30 colonnes. Il ne concerne qu'un seul identifiant de port, \texttt{port664}, nommé « Los Angeles-Long Beach ». PortWatch regroupe donc Los Angeles et Long Beach dans une même entité : les observations représentent les deux ports ensemble, et non Los Angeles seul. Cette limite est reprise dans la section 15.
+
+\subsection{Variables}
+Le tableau~\ref{tab:variables} présente les colonnes principales. La variable cible est \texttt{portcalls}.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabular}{@{}llp{8.2cm}@{}}
+\toprule
+\textbf{Variable} & \textbf{Type} & \textbf{Signification} \\
+\midrule
+\texttt{date} & date & Jour de l'observation, de 2019-01-01 à 2026-12-04 \\
+\texttt{portcalls} & entier & \textbf{Cible} : nombre total d'escales du jour \\
+\texttt{portcalls\_container}, \texttt{\_dry\_bulk}, \texttt{\_general\_cargo}, \texttt{\_roro}, \texttt{\_tanker} & entier & Escales par type de navire \\
+\texttt{portcalls\_cargo} & entier & Sous-total des escales de marchandises (conteneurs, vrac, cargos généraux, rouliers) \\
+\texttt{import}, \texttt{export} & entier & Volumes d'import et d'export du jour, sans unité précisée dans le fichier \\
+\texttt{import\_*}, \texttt{export\_*} & entier & Décompositions des volumes par type de navire \\
+\texttt{year}, \texttt{month}, \texttt{day} & entier & Découpage calendaire de la date \\
+\texttt{portid}, \texttt{portname}, \texttt{country}, \texttt{ISO3} & texte & Identification du port \\
+\texttt{ObjectId} & entier & Identifiant interne de ligne \\
+\bottomrule
+\end{tabular}
+\caption{Principales variables du fichier.}
+\label{tab:variables}
+\end{table}
+
+\noindent Les variables \texttt{import}, \texttt{export} et leurs décompositions, ainsi que \texttt{portcalls\_cargo} et \texttt{portcalls\_tanker}, sont mesurées le même jour que la cible. Elles ne sont donc pas connues au moment de la prévision. Nous les analysons, mais ne les utilisons pas comme prédicteurs.
+
+%% ------------------------------------------------------------------
+\section{Inspection, nettoyage et valeurs manquantes}
+\subsection{Contrôles qualité}
+Le tableau~\ref{tab:qualite} résume les contrôles effectués. Aucune correction bloquante n'a été nécessaire, mais chaque contrôle a été vérifié par le notebook.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Contrôle} & \textbf{Résultat} \\
+\midrule
+Lignes et colonnes & 2\,895 lignes, 30 colonnes \\
+Valeurs manquantes (toutes colonnes) & 0 \\
+Dates invalides & 0 \\
+Doublons de date & 0 \\
+Doublons de lignes entières & 0 \\
+Ordre chronologique du fichier & Croissant \\
+Écart entre deux jours consécutifs & 1 jour, pour les 2\,894 intervalles \\
+Jours attendus / observés / absents & 2\,895 / 2\,895 / 0 \\
+Valeurs négatives ou nulles de \texttt{portcalls} & 0 négative ; 0 nulle (minimum : 1) \\
+Cohérence \texttt{year}, \texttt{month}, \texttt{day} avec la date & Totale \\
+Somme des types d'escales = \texttt{portcalls} & Totale (0 écart) \\
+Valeurs signalées par la règle de l'écart interquartile & 36 jours (conservés) \\
+\bottomrule
+\end{tabular}
+\caption{Contrôles qualité sur la série \texttt{portcalls}.}
+\label{tab:qualite}
+\end{table}
+
+Trois décisions de traitement ont été prises. Premièrement, les dates sont converties au format standard : la fonction accepte les deux formes présentes dans les données (\texttt{AAAA/MM/JJ} et \texttt{AAAA-MM-JJ}). Deuxièmement, les 36 valeurs signalées par la règle de l'écart interquartile (hors de l'intervalle $[Q_1 - 1{,}5\,\mathrm{IQR} ; Q_3 + 1{,}5\,\mathrm{IQR}]$) ne sont pas supprimées : ce sont des observations réelles, par exemple des pics de fin d'année, et elles restent dans l'historique. Troisièmement, une date absente ne devient jamais une valeur zéro : elle resterait manquante. Dans ce fichier, aucune date n'est absente, donc cette règle n'a eu aucun effet.
+
+\subsection{Valeurs manquantes : où, combien, et pourquoi}
+La figure~\ref{fig:manquants} montre, à gauche, le pourcentage de valeurs manquantes par colonne, et à droite une matrice où chaque point noir représente une cellule manquante. Le fichier ne contient \textbf{aucune valeur manquante} : la matrice est entièrement blanche, et toutes les colonnes sont complètes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/02_valeurs_manquantes.png}
+\caption{Valeurs manquantes par colonne (gauche) et matrice des manquants (droite), chaque point noir étant une cellule manquante.}
+\label{fig:manquants}
+\end{figure}
+
+Ce graphique ne montre pas de lacune, mais il sert de contrôle : il établit que la question a été posée, et il révélerait immédiatement une lacune si le fichier était mis à jour. Il faut distinguer trois origines possibles de données manquantes dans ce type de série. La première est une cellule vide dans le fichier source : elle se traite par contrôle colonne par colonne. La deuxième est un jour absent du calendrier : elle est signalée et laissée vide, jamais remplie par zéro, car un jour sans information n'est pas un jour sans escale. La troisième est une colonne qui n'existe que sur une partie de la période : elle se traite par découpage temporel. Aucune de ces situations ne se présente ici.
+
+\subsection{Valeurs aberrantes}
+La figure~\ref{fig:aberrants} montre les valeurs signalées par la règle de l'écart interquartile. Ces valeurs sont conservées, et leur effet sur les modèles est vérifié lors de l'évaluation.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/03_valeurs_aberrantes.png}
+\caption{Boxplot de \texttt{portcalls} (gauche) et valeurs signalées dans le temps (droite).}
+\label{fig:aberrants}
+\end{figure}
+
+%% ------------------------------------------------------------------
+\section{Analyse univariée}
+L'analyse univariée décrit chaque variable numérique isolément. Le tableau~\ref{tab:uni} donne les statistiques principales de toutes les variables. Les colonnes d'identification (\texttt{ObjectId}, \texttt{year}, \texttt{month}, \texttt{day}) sont exclues, car ce ne sont pas des grandeurs à analyser.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Variable} & \textbf{Moyenne} & \textbf{Écart-type} & \textbf{Minimum} & \textbf{Maximum} & \textbf{Asymétrie} \\
+\midrule
+\texttt{portcalls} (cible) & 10,35 & 3,20 & 1 & 25 & 0,30 \\
+\texttt{portcalls\_cargo} & 7,73 & 2,75 & 0 & 23 & 0,33 \\
+\texttt{portcalls\_container} & 5,17 & 2,16 & 0 & 16 & 0,32 \\
+\texttt{portcalls\_tanker} & 2,62 & 1,51 & 0 & 9 & 0,54 \\
+\texttt{portcalls\_dry\_bulk} & 1,41 & 1,18 & 0 & 7 & 0,80 \\
+\texttt{portcalls\_roro} & 0,79 & 0,84 & 0 & 5 & 0,87 \\
+\texttt{portcalls\_general\_cargo} & 0,35 & 0,60 & 0 & 4 & 1,65 \\
+\texttt{import} & 422\,838 & 208\,385 & 0 & 1\,337\,537 & 0,54 \\
+\texttt{import\_container} & 311\,445 & 183\,897 & 0 & 1\,069\,812 & 0,61 \\
+\texttt{import\_cargo} & 322\,183 & 185\,671 & 0 & 1\,145\,958 & 0,61 \\
+\texttt{import\_tanker} & 100\,655 & 91\,283 & 0 & 573\,082 & 1,04 \\
+\texttt{import\_dry\_bulk} & 9\,038 & 18\,264 & 0 & 129\,242 & 2,46 \\
+\texttt{import\_roro} & 1\,085 & 1\,954 & 0 & 12\,712 & 1,95 \\
+\texttt{import\_general\_cargo} & 613 & 1\,860 & 0 & 30\,047 & 5,16 \\
+\texttt{export} & 127\,269 & 122\,295 & 0 & 1\,054\,685 & 1,79 \\
+\texttt{export\_container} & 89\,631 & 111\,314 & 0 & 898\,264 & 2,05 \\
+\texttt{export\_cargo} & 113\,899 & 116\,299 & 0 & 992\,903 & 1,88 \\
+\texttt{export\_tanker} & 13\,371 & 35\,396 & 0 & 304\,900 & 4,27 \\
+\texttt{export\_dry\_bulk} & 23\,291 & 32\,465 & 0 & 224\,531 & 1,59 \\
+\texttt{export\_roro} & 427 & 1\,565 & 0 & 10\,800 & 3,71 \\
+\texttt{export\_general\_cargo} & 550 & 2\,356 & 0 & 46\,603 & 7,80 \\
+\bottomrule
+\end{tabular}
+\caption{Statistiques univariées des 21 variables numériques (2\,895 jours chacune).}
+\label{tab:uni}
+\end{table}
+
+\subsection{Variable cible : \texttt{portcalls}}
+La cible est presque symétrique : la moyenne (10,35) et la médiane (10) sont très proches, et l'asymétrie reste faible (0,30). L'aplatissement en excès, de 0,40, indique une queue un peu plus lourde qu'une loi normale, sans valeurs extrêmes spectaculaires. La moitié des jours se situe entre 8 et 12 escales.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/04_cible_distribution.png}
+\caption{Histogramme et boxplot de \texttt{portcalls}.}
+\label{fig:cible}
+\end{figure}
+
+La série dans le temps montre une variabilité quotidienne importante autour d'un niveau à peu près stable. La moyenne mobile sur 365 jours permet de juger la tendance de long terme, et la décomposition de la section 8 la confirme.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/05_cible_serie_temporelle.png}
+\caption{Escales quotidiennes avec moyennes mobiles sur 7 et 365 jours.}
+\label{fig:serie}
+\end{figure}
+
+\subsection{Chaque variable, sa représentation}
+La figure~\ref{fig:histos} présente un histogramme par variable numérique. Elle montre si la distribution est étroite ou étalée, symétrique ou non, et si des valeurs très éloignées du reste apparaissent. Les variables d'import et d'export ont une distribution très étalée et contiennent beaucoup de zéros. Ce motif peut refléter l'absence de certains types de navires certains jours, mais le fichier ne le documente pas.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/06_histogrammes_variables.png}
+\caption{Distribution de chaque variable numérique (un histogramme par variable).}
+\label{fig:histos}
+\end{figure}
+
+%% ------------------------------------------------------------------
+\section{Analyse bivariée}
+L'analyse bivariée étudie la relation entre chaque variable et la cible. Deux mesures sont utilisées : le coefficient de Pearson, qui mesure une relation linéaire, et le coefficient de Spearman, qui mesure une relation monotone et résiste mieux aux valeurs extrêmes. Le tableau~\ref{tab:bi} présente les variables les plus liées à la cible.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Variable} & \textbf{Pearson} & \textbf{Spearman} \\
+\midrule
+\texttt{portcalls\_cargo} & 0,881 & 0,867 \\
+\texttt{portcalls\_container} & 0,707 & 0,677 \\
+\texttt{import} & 0,630 & 0,606 \\
+\texttt{import\_cargo} & 0,570 & 0,545 \\
+\texttt{import\_container} & 0,552 & 0,528 \\
+\texttt{portcalls\_tanker} & 0,510 & 0,495 \\
+\texttt{portcalls\_dry\_bulk} & 0,419 & 0,392 \\
+\texttt{export} & 0,262 & 0,278 \\
+\texttt{export\_general\_cargo} & 0,048 & 0,128 \\
+\bottomrule
+\end{tabular}
+\caption{Corrélations entre \texttt{portcalls} et les variables les plus liées (même jour). Le tableau complet est dans \texttt{reports/tableaux/bivariee\_correlations.csv}.}
+\label{tab:bi}
+\end{table}
+
+La corrélation avec \texttt{portcalls\_cargo} est très forte, mais presque mécanique : ce sous-total fait partie de la cible. Les variables d'import et les escales par conteneur sont modérément liées. Les variables d'export sont faiblement liées. Toutes ces variables sont mesurées le même jour que la cible : elles décrivent le phénomène sans permettre de le prévoir. Une corrélation ne démontre pas non plus une relation de cause à effet.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/07_nuages_bivaries.png}
+\caption{Nuage de points de chaque variable face à \texttt{portcalls}, avec le coefficient de Pearson dans chaque titre.}
+\label{fig:nuages}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/08_heatmap_correlations.png}
+\caption{Matrice de corrélations de Pearson entre la cible et les principaux sous-totaux.}
+\label{fig:heat}
+\end{figure}
+
+%% ------------------------------------------------------------------
+\section{Analyse temporelle}
+\subsection{Saisonnalité}
+Les escales varient selon le jour de la semaine (figure~\ref{fig:saison}). Le mardi et le lundi sont les jours les plus chargés (11,12 et 10,86 escales en moyenne), et le samedi et le dimanche sont les plus calmes (9,33 et 9,45). Les moyennes mensuelles sont beaucoup plus proches les unes des autres : elles vont de 9,91 (février) à 10,75 (juillet). La saisonnalité hebdomadaire domine donc largement la saisonnalité annuelle.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/09_saisonnalite_jour_mois.png}
+\caption{Escales par jour de la semaine et par mois (boîtes à moustaches).}
+\label{fig:saison}
+\end{figure}
+
+\subsection{Décomposition}
+La décomposition additive avec une période de 7 jours sépare la série en tendance, saisonnalité et résidu (figure~\ref{fig:dec}). L'amplitude de la composante hebdomadaire est d'environ 1,8 escale entre le jour le plus haut et le jour le plus bas. L'écart-type du résidu, c'est-à-dire la partie non expliquée, est de 2,96. Le bruit quotidien domine donc largement la structure régulière. Pour cette analyse exploratoire, les rares trous ont été comblés par interpolation ; cette interpolation ne sert pas à l'entraînement.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/10_decomposition.png}
+\caption{Décomposition additive de \texttt{portcalls} (période de 7 jours) : observé, tendance, saisonnalité et résidu.}
+\label{fig:dec}
+\end{figure}
+
+\subsection{Autocorrélation et stationnarité}
+La figure~\ref{fig:acf} montre la fonction d'autocorrélation (ACF) et la fonction d'autocorrélation partielle (PACF). L'autocorrélation est très faible au décalage de 1 jour (-0,041), puis atteint 0,116 au décalage de 7 jours, 0,107 à 14 jours et 0,097 à 28 jours. Cette structure confirme la saisonnalité hebdomadaire. La faible autocorrélation d'un jour à l'autre montre que la veille apporte peu d'information.
+
+Le test de Dickey-Fuller augmenté donne une statistique de $-6{,}148$ et une $p$-valeur inférieure à 0,001 (28 retards retenus, 2\,866 observations). L'hypothèse de racine unitaire est donc rejetée : la série est stationnaire, et des modèles sans différenciation sont justifiés.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/11_acf_pacf.png}
+\caption{Autocorrélation (haut) et autocorrélation partielle (bas) de \texttt{portcalls}, jusqu'à 60 jours.}
+\label{fig:acf}
+\end{figure}
+
+%% ------------------------------------------------------------------
+\section{Méthodologie de modélisation}
+\subsection{Variables explicatives}
+Toutes les variables explicatives sont construites à partir du passé. Le tableau~\ref{tab:features} les présente. Les décalages (lags) utilisent des valeurs antérieures. Les moyennes et écarts-types mobiles sont calculés sur les jours précédents, après un décalage d'un jour : la valeur du jour lui-même n'entre jamais dans sa propre prévision. Le notebook vérifie ce point par un contrôle chiffré sur un jour quelconque.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Groupe} & \textbf{Variables} \\
+\midrule
+Calendrier & jour de la semaine, jour du mois, mois, trimestre \\
+Décalages & \texttt{lag\_1}, \texttt{lag\_7}, \texttt{lag\_14}, \texttt{lag\_28} \\
+Moyennes mobiles & \texttt{moy\_mobile\_7}, \texttt{moy\_mobile\_28} \\
+Écarts-types mobiles & \texttt{ecart\_mobile\_7}, \texttt{ecart\_mobile\_28} \\
+\bottomrule
+\end{tabular}
+\caption{Variables explicatives retenues (12 au total).}
+\label{tab:features}
+\end{table}
+
+L'année a été exclue : un modèle d'arbres ne peut prédire que des valeurs proches de celles vues pendant l'entraînement, et une année nouvelle donnerait une prédiction artificielle. Les variables mesurées le jour même (import, export, sous-totaux) sont exclues, car elles ne sont pas connues au moment de la prévision.
+
+\subsection{Séparation chronologique}
+Le tableau~\ref{tab:split} présente la séparation des données. Elle respecte l'ordre du temps : l'entraînement vient avant la validation, qui vient avant le test. La figure~\ref{fig:decoupage} la visualise.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}llr@{}}
+\toprule
+\textbf{Ensemble} & \textbf{Période} & \textbf{Jours} \\
+\midrule
+Entraînement (70 \%) & du 01/01/2019 au 18/07/2024 & 2\,026 \\
+Validation (15 \%) & du 19/07/2024 au 25/09/2025 & 434 \\
+Test (15 \%) & du 26/09/2025 au 04/12/2026 & 435 \\
+\bottomrule
+\end{tabular}
+\caption{Séparation chronologique du jeu de données.}
+\label{tab:split}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/12_decoupage_chronologique.png}
+\caption{Découpage chronologique : entraînement, validation et test.}
+\label{fig:decoupage}
+\end{figure}
+
+\subsection{Modèles}
+\textbf{Références.} Le naïf prévoit la valeur de la veille. La moyenne mobile prévoit la moyenne des 7 derniers jours. Ces modèles fixent le niveau minimal à battre.
+
+\textbf{Régression linéaire simple.} C'est le modèle de référence à battre pour les modèles plus complexes. Il cherche la combinaison linéaire des variables explicatives qui s'ajuste le mieux aux données : escales $= a_0 + a_1 x_1 + \dots + a_{12} x_{12}$. Chaque coefficient se lit comme l'effet d'une hausse d'une unité de la variable, toutes choses égales par ailleurs. Attention cependant : plusieurs variables de moyenne et de décalage sont très proches les unes des autres, si bien que leurs coefficients individuels sont instables et ne doivent pas être interprétés isolément. Le modèle est entraîné sur la partie entraînement, en retirant les 28 premiers jours qui n'ont pas d'historique complet.
+
+\textbf{SARIMA.} Ce modèle combine une partie autorégressive et une partie moyenne mobile, avec une partie saisonnière de période 7 jours pour capturer la structure hebdomadaire \cite{boxjenkins}. Comme la série est stationnaire, aucune différenciation n'est appliquée. Il n'utilise que la série elle-même, car aucune variable exogène n'est disponible à l'avance.
+
+\textbf{Random Forest.} Cet ensemble d'arbres de décision moyenne les prévisions de plusieurs arbres entraînés sur des échantillons aléatoires \cite{breiman}. Il capte des relations non linéaires entre les variables explicatives.
+
+\textbf{XGBoost.} Cette méthode de gradient boosting construit des arbres successifs qui corrigent les erreurs des précédents \cite{xgboost}. Elle est utilisée avec des paramètres prudents, car la série est bruitée.
+
+Les hyperparamètres de chaque modèle sont réglés uniquement sur la validation. Le jeu de test n'intervient qu'à la fin.
+
+%% ------------------------------------------------------------------
+\section{Entraînement et validation}
+Le réglage s'est fait sur les 434 jours de validation. Le tableau~\ref{tab:sarima} présente les meilleures combinaisons SARIMA, classées par erreur absolue moyenne (MAE), sur les 36 testées.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}llrr@{}}
+\toprule
+\textbf{Ordre $(p,d,q)$} & \textbf{Saisonnier $(P,D,Q,s)$} & \textbf{MAE validation} & \textbf{AIC} \\
+\midrule
+(1, 0, 1) & (1, 0, 1, 7) & \textbf{2,401} & 10\,426,5 \\
+(2, 0, 2) & (1, 0, 1, 7) & 2,401 & 10\,430,5 \\
+(0, 0, 2) & (1, 0, 1, 7) & 2,402 & 10\,427,5 \\
+(2, 0, 0) & (1, 0, 1, 7) & 2,404 & 10\,428,1 \\
+(0, 0, 1) & (1, 0, 1, 7) & 2,406 & 10\,427,3 \\
+\bottomrule
+\end{tabular}
+\caption{SARIMA : cinq meilleures combinaisons sur 36 testées.}
+\label{tab:sarima}
+\end{table}
+
+Toutes les meilleures combinaisons utilisent la même partie saisonnière $(1,0,1)_7$, et les écarts entre les premières sont minimes. Le modèle retenu, $(1,0,1)(1,0,1)_7$, a aussi le critère d'information d'Akaike (AIC) le plus bas parmi les cinq premières.
+
+Le tableau~\ref{tab:rf} donne la grille de réglage de Random Forest (300 arbres), et le tableau~\ref{tab:xgb} celle de XGBoost (300 arbres).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}rrr@{}}
+\toprule
+\textbf{Profondeur max.} & \textbf{Feuille min.} & \textbf{MAE validation} \\
+\midrule
+illimitée & 20 & \textbf{2,411} \\
+8 & 20 & 2,411 \\
+8 & 5 & 2,419 \\
+4 & 20 & 2,422 \\
+4 & 5 & 2,424 \\
+illimitée & 5 & 2,429 \\
+\bottomrule
+\end{tabular}
+\caption{Random Forest : grille de réglage.}
+\label{tab:rf}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}rrr@{}}
+\toprule
+\textbf{Profondeur max.} & \textbf{Taux d'apprentissage} & \textbf{MAE validation} \\
+\midrule
+3 & 0,03 & \textbf{2,449} \\
+5 & 0,03 & 2,458 \\
+3 & 0,10 & 2,502 \\
+5 & 0,10 & 2,623 \\
+\bottomrule
+\end{tabular}
+\caption{XGBoost : grille de réglage.}
+\label{tab:xgb}
+\end{table}
+
+Pour Random Forest, la meilleure configuration est une profondeur illimitée avec des feuilles d'au moins 20 observations. Pour XGBoost, la configuration la moins profonde et au taux d'apprentissage le plus faible est la meilleure : c'est un signe que le modèle s'ajuste au bruit dès qu'il devient plus complexe. Les écarts entre les configurations restent faibles pour Random Forest.
+
+\subsection{Validation croisée temporelle}
+Une seule découpe de validation peut favoriser un modèle par hasard. Nous avons donc refait la comparaison sur cinq blocs successifs (\texttt{TimeSeriesSplit}) : à chaque bloc, le modèle est entraîné sur tout ce qui précède, puis testé sur le bloc suivant. Le tableau~\ref{tab:cv} donne les résultats pour la régression linéaire et pour Random Forest.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+\textbf{Bloc} & \textbf{Jours d'entraînement} & \textbf{Jours testés} & \textbf{MAE linéaire} & \textbf{MAE Random Forest} \\
+\midrule
+1 & 407 & 405 & 2,622 & 2,663 \\
+2 & 812 & 405 & 2,451 & 2,552 \\
+3 & 1\,217 & 405 & 2,482 & 2,531 \\
+4 & 1\,622 & 405 & 2,424 & 2,404 \\
+5 & 2\,027 & 405 & 2,452 & 2,458 \\
+\bottomrule
+\end{tabular}
+\caption{Validation croisée temporelle : MAE par bloc.}
+\label{tab:cv}
+\end{table}
+
+Sur les cinq blocs, la régression linéaire a une MAE moyenne de 2,49 (écart-type 0,08), contre 2,52 pour Random Forest (écart-type 0,10). Random Forest ne fait mieux que sur le bloc 4 ; la régression linéaire l'emporte sur les quatre autres. La régression linéaire, plus simple, n'est donc pas moins bonne : c'est le résultat le plus important de cette section.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/13_comparaison_mae.png}
+\caption{Erreur absolue moyenne sur la validation (plus bas = meilleur).}
+\label{fig:mae}
+\end{figure}
+
+%% ------------------------------------------------------------------
+\section{Comparaison des modèles}
+Le tableau~\ref{tab:comp} compare tous les modèles sur la même période de validation, avec des prévisions à un jour. Les meilleures valeurs de chaque colonne sont en gras.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Modèle} & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE (\%)} & \textbf{WAPE (\%)} & \textbf{MASE} \\
+\midrule
+Naïf (J-1) & 3,599 & 4,659 & 40,93 & 33,74 & 0,980 \\
+Moyenne mobile 7 j & 2,566 & 3,312 & 30,67 & 24,05 & 0,698 \\
+Régression linéaire & 2,413 & \textbf{3,056} & 28,58 & 22,62 & 0,657 \\
+\textbf{SARIMA} & \textbf{2,401} & 3,088 & 28,85 & \textbf{22,51} & \textbf{0,653} \\
+Random Forest & 2,411 & 3,080 & \textbf{28,22} & 22,60 & 0,656 \\
+XGBoost & 2,449 & 3,083 & 28,24 & 22,96 & 0,667 \\
+\bottomrule
+\end{tabular}
+\caption{Comparaison sur la validation (434 jours, prévisions à un jour).}
+\label{tab:comp}
+\end{table}
+
+Tous les modèles appris battent nettement les références. Par rapport au naïf, SARIMA réduit l'erreur absolue moyenne d'environ un tiers (de 3,60 à 2,40). Par rapport à la moyenne mobile, la réduction est plus modeste (de 2,57 à 2,40).
+
+Mais la régression linéaire simple, avec une MAE de 2,41, se situe au même niveau que SARIMA (2,40), Random Forest (2,41) et XGBoost (2,45). Les écarts entre ces quatre modèles sont de l'ordre de quelques centièmes d'escale, et la validation croisée confirme qu'aucun n'est stablement meilleur. La régression linéaire a même la RMSE la plus faible. Nous retenons SARIMA selon la règle annoncée au départ (plus faible MAE de validation), mais cette sélection n'a pas de supériorité nette : elle est arbitraire à quelques centièmes près.
+
+Le MAPE reste élevé, car les valeurs sont petites : une erreur de 2 escales représente une erreur relative forte quand la valeur réelle est de 4. C'est pourquoi le WAPE et le MASE, moins sensibles à ces valeurs faibles, sont aussi présentés.
+
+%% ------------------------------------------------------------------
+\section{Évaluation finale sur le jeu de test}
+Le modèle retenu, SARIMA, a été réentraîné sur les données d'entraînement et de validation réunies, avec les mêmes paramètres. Il a ensuite été évalué une seule fois sur le jeu de test, du 26/09/2025 au 04/12/2026.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Métrique} & \textbf{Valeur} \\
+\midrule
+MAE & 2,368 \\
+RMSE & 3,025 \\
+MAPE (\%) & 29,69 \\
+WAPE (\%) & 23,95 \\
+MASE & 0,647 \\
+\bottomrule
+\end{tabular}
+\caption{Résultats du modèle SARIMA sur le jeu de test.}
+\label{tab:test}
+\end{table}
+
+L'erreur absolue moyenne sur le test (2,37) est très proche de celle de validation (2,40). Le comportement du modèle est donc stable dans le temps, sur plus d'un an de données nouvelles. Le MASE, inférieur à 1, confirme que le modèle fait mieux que le naïf de la veille, mesuré sur l'entraînement.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/14_test_final.png}
+\caption{Escales observées et prédites sur le jeu de test (prévisions à un jour, SARIMA).}
+\label{fig:test}
+\end{figure}
+
+%% ------------------------------------------------------------------
+\section{Prévisions futures}
+À partir de la dernière date connue (4 décembre 2026), le modèle SARIMA produit des prévisions sur 30 jours. Le tableau~\ref{tab:fc} donne les sept premiers jours avec leur intervalle de prévision à 80 \%.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Date} & \textbf{Prévision} & \textbf{Borne basse (80 \%)} & \textbf{Borne haute (80 \%)} \\
+\midrule
+05/12/2026 & 9,21 & 5,21 & 13,20 \\
+06/12/2026 & 9,24 & 5,25 & 13,24 \\
+07/12/2026 & 9,37 & 5,37 & 13,36 \\
+08/12/2026 & 10,67 & 6,68 & 14,66 \\
+09/12/2026 & 11,06 & 7,06 & 15,05 \\
+10/12/2026 & 9,78 & 5,79 & 13,77 \\
+11/12/2026 & 9,86 & 5,87 & 13,86 \\
+\bottomrule
+\end{tabular}
+\caption{Prévisions journalières d'escales (SARIMA), sept premiers jours.}
+\label{tab:fc}
+\end{table}
+
+Les prévisions moyennes sont de 9,88 escales par jour sur 7 jours, 9,88 sur 14 jours et 9,83 sur 30 jours. Ces valeurs sont presque identiques : au-delà de quelques jours, le modèle revient à la moyenne de la série. L'intervalle à 80 \% a une largeur moyenne d'environ 8 escales : une prévision ponctuelle à un jour ne doit donc pas être prise comme une valeur exacte. La figure~\ref{fig:fc} montre les 120 derniers jours observés et les 30 jours prévus.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/15_previsions_30_jours.png}
+\caption{Escales observées (120 derniers jours) et prévisions sur 30 jours, avec intervalle à 80 \%.}
+\label{fig:fc}
+\end{figure}
+
+\subsection{Erreur selon l'horizon (indicative)}
+Pour apprécier la qualité des prévisions à plus long terme, nous avons comparé les erreurs à partir d'une seule date de départ, le début de la période de validation. Le tableau~\ref{tab:horizon} donne l'erreur absolue moyenne pour les horizons de 7, 14 et 30 jours.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Modèle} & \textbf{7 jours} & \textbf{14 jours} & \textbf{30 jours} \\
+\midrule
+SARIMA (entraîné sur l'entraînement seul) & 1,93 & 2,49 & 2,18 \\
+Moyenne mobile 7 j (valeur plate) & 2,02 & 2,62 & 2,40 \\
+Naïf (valeur plate) & 3,14 & 3,64 & 3,37 \\
+\bottomrule
+\end{tabular}
+\caption{Erreur absolue moyenne selon l'horizon, à partir d'une seule origine (indicatif).}
+\label{tab:horizon}
+\end{table}
+
+Ce résultat est encourageant, mais il repose sur une seule date de départ. Il ne constitue pas une validation complète par horizon, qui demanderait de répéter le calcul sur plusieurs origines. Dans ce calcul, l'erreur à 30 jours n'est pas plus grande qu'à 14 jours ; une seule origine ne permet pas d'en tirer une conclusion générale.
+
+%% ------------------------------------------------------------------
+\section{Discussion}
+Le résultat principal est modeste et honnête. La série est très bruitée : la veille n'apporte presque aucune information, et l'essentiel de la prévisibilité tient au jour de la semaine. Tous les modèles appris font mieux que le naïf. Mais par rapport à une régression linéaire simple, aucun modèle adapté n'apporte de gain stable : la complexité supplémentaire ne se justifie pas sur ces données.
+
+Le modèle SARIMA retenu a un paramètre autorégressif saisonnier estimé à 1,0, c'est-à-dire à la limite de la stationnarité. Ce résultat signale une saisonnalité hebdomadaire très persistante. Il ne rend pas le modèle invalide, mais il doit être surveillé si le modèle est utilisé en production, et il justifie de vérifier les résidus avant toute décision opérationnelle.
+
+Les modèles d'arbres ne font pas mieux que la régression linéaire. Cela suggère que les relations non linéaires présentes dans les variables explicatives sont faibles : le signal à capter est surtout calendaire et récent. Enfin, les faibles valeurs de la cible (entre 1 et 25) rendent le MAPE peu fiable, et c'est pourquoi les autres métriques ont été présentées.
+
+%% ------------------------------------------------------------------
+\section{Limites et perspectives}
+\subsection{Limites}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Périmètre regroupé.} PortWatch publie une seule entité pour Los Angeles et Long Beach. Les résultats décrivent donc ces deux ports ensemble.
+\item \textbf{Facteurs externes absents.} Les jours fériés et la météo, demandés par le sujet de l'étude de cas, ne sont pas intégrés, car le cadre méthodologique du projet limite les données à PortWatch. Cette décision doit être confirmée par l'encadrant.
+\item \textbf{Horizon limité.} Les prévisions au-delà de quelques jours apportent peu d'information. L'évaluation par horizon repose sur une seule origine.
+\item \textbf{Variables d'import et d'export.} Leur signification exacte et leur unité ne sont pas documentées dans le fichier. Elles ne sont pas utilisées comme prédicteurs.
+\item \textbf{Méthode PortWatch.} La construction des statistiques n'a pas pu être vérifiée dans la documentation officielle pendant ce travail.
+\item \textbf{Sensibilité des métriques.} Le MAPE est élevé en raison des faibles valeurs de la cible.
+\item \textbf{Écarts faibles entre modèles.} Les différences de MAE entre les quatre modèles appris tiennent à quelques centièmes d'escale : le choix du modèle final est donc sensible au critère retenu.
+\end{enumerate}
+
+\subsection{Perspectives}
+\begin{enumerate}[leftmargin=*]
+\item Intégrer les jours fériés américains, si l'encadrant l'accepte, et évaluer leur apport sur les périodes de fin d'année.
+\item Répéter l'évaluation par horizon sur plusieurs dates de départ, pour obtenir des intervalles de confiance fiables.
+\item Calculer des intervalles de prévision pour Random Forest et XGBoost, par exemple à partir des résidus de validation.
+\item Séparer Los Angeles et Long Beach, si une source compatible avec le cadre du sujet le permet.
+\end{enumerate}
+
+%% ------------------------------------------------------------------
+\section{Conclusion générale}
+Ce travail a construit une chaîne complète de prévision, de l'inspection des données jusqu'aux prévisions à 30 jours. La séparation chronologique est stricte, les variables explicatives ne contiennent que du passé, et le jeu de test n'a été évalué qu'une seule fois.
+
+Sur la validation, les quatre modèles appris réduisent nettement l'erreur par rapport au naïf, avec une erreur moyenne d'environ 2,4 escales. La régression linéaire simple fait pratiquement aussi bien que SARIMA, Random Forest et XGBoost. SARIMA, retenu selon le critère annoncé, conserve sa performance sur le jeu de test (2,37). Pour un usage opérationnel, le modèle est utile pour donner un ordre de grandeur de la charge des prochains jours, à condition d'accepter une marge d'erreur d'environ 2 à 3 escales, et de rappeler que le périmètre regroupe deux ports.
+
+%% ------------------------------------------------------------------
+\appendix
+\section{Reproductibilité}
+Le projet se relance entièrement depuis le notebook unique \texttt{notebooks/PROJET\_COMPLET\_prevision\_escales.ipynb}. Les étapes sont les suivantes :
+
+\begin{enumerate}[leftmargin=*]
+\item Placer le fichier \texttt{portwatch\_los\_angeles\_long\_beach.csv} dans \texttt{data/raw/}, sans le modifier.
+\item Ouvrir le notebook dans VS Code (noyau \texttt{.venv}) et exécuter toutes les cellules dans l'ordre (« Exécuter tout »).
+\item Les figures sont écrites dans \texttt{reports/figures/}, les tableaux dans \texttt{reports/tableaux/}, et la série nettoyée dans \texttt{data/processed/}.
+\end{enumerate}
+
+Les graines aléatoires sont fixées à 42 pour Random Forest et XGBoost, et la méthode SARIMA est déterministe. Une nouvelle exécution sur les mêmes données doit donc reproduire les mêmes résultats. Les anciens notebooks ont été archivés dans \texttt{notebooks/archive\_anciens/} et ne sont plus nécessaires.
+
+\section{Fichiers produits}
+\begin{itemize}[leftmargin=*]
+\item Tableaux : \texttt{statistiques\_univariees.csv}, \texttt{bivariee\_correlations.csv}, \texttt{comparaison\_validation.csv}, \texttt{validation\_croisee\_temporelle.csv}, \texttt{grille\_sarima\_validation.csv}, \texttt{grille\_rf\_validation.csv}, \texttt{grille\_xgb\_validation.csv}, \texttt{metriques\_test.csv}, \texttt{erreur\_par\_horizon.csv}, \texttt{previsions\_30\_jours.csv}, \texttt{resume\_resultats.json}.
+\item Figures : une figure par étape, de \texttt{02\_valeurs\_manquantes.png} à \texttt{15\_previsions\_30\_jours.png}.
+\end{itemize}
+
+%% ------------------------------------------------------------------
+\begin{thebibliography}{9}
+\bibitem{boxjenkins} G. E. P. Box, G. M. Jenkins, G. C. Reinsel et G. M. Ljung, \emph{Time Series Analysis: Forecasting and Control}, 5\textsuperscript{e} éd., Wiley, 2015.
+\bibitem{breiman} L. Breiman, « Random Forests », \emph{Machine Learning}, 45(1), 5--32, 2001.
+\bibitem{xgboost} T. Chen et C. Guestrin, « XGBoost: A Scalable Tree Boosting System », \emph{Proceedings of the 22nd ACM SIGKDD}, 785--794, 2016.
+\bibitem{dickeyfuller} D. A. Dickey et W. A. Fuller, « Distribution of the Estimators for Autoregressive Time Series with a Unit Root », \emph{Journal of the American Statistical Association}, 74(366), 427--431, 1979.
+\bibitem{hyndman} R. J. Hyndman et G. Athanasopoulos, \emph{Forecasting: Principles and Practice}, 3\textsuperscript{e} éd., OTexts, 2021.
+\end{thebibliography}
+
+\end{document}

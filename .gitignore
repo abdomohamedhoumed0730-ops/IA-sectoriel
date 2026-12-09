@@ -1,0 +1,17 @@
+# Environnements et caches Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Secrets : ne jamais publier
+.env
+.streamlit/secrets.toml
+
+# Gros fichier brut PortWatch (650 Mo, trop lourd pour GitHub)
+data/raw/Daily_Ports_Data.csv
+
+# Fichiers système
+.DS_Store
+Thumbs.db

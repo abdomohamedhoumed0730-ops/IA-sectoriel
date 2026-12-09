@@ -1,0 +1,18 @@
+# Thème global de l'application (lu automatiquement par Streamlit).
+# Palette « port de commerce » : vert forêt, orange conteneur, sable et anthracite.
+[theme]
+base = "light"
+primaryColor = "#1E5945"
+backgroundColor = "#F6F3EC"
+secondaryBackgroundColor = "#ECE6D9"
+textColor = "#1F2421"
+font = "sans serif"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"
